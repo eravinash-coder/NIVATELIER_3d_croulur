@@ -1,6 +1,7 @@
 // Gallery.jsx
 import { Canvas } from "@react-three/fiber"
-import { Suspense, useRef, useState, useEffect } from "react"
+import { Suspense, useRef, useState, useEffect, useMemo } from "react"
+import * as THREE from "three"
 import { useNavigate } from "react-router-dom"
 import { useProgress, Html } from "@react-three/drei"
 import Player from "./Player"
@@ -12,21 +13,19 @@ import MobileControls from "./components/MobileControls"
 function Loader() {
   const { progress } = useProgress()
   return (
-    <Html fullscreen>
+    <Html center>
       <div style={{
-        position: "fixed", inset: 0, zIndex: 100,
-        background: "#0A0806",
         display: "flex", flexDirection: "column",
         alignItems: "center", justifyContent: "center",
-        fontFamily: "Georgia, serif",
+        fontFamily: "'Inter', sans-serif",
       }}>
-        <div style={{ color: "#C8A040", fontSize: "11px", letterSpacing: "0.45em", textTransform: "uppercase", marginBottom: 48 }}>
-          Gallery
+        <div style={{ color: "#FFF", fontSize: "10px", letterSpacing: "0.25em", textTransform: "uppercase", marginBottom: 24, fontWeight: 600 }}>
+          Processing
         </div>
-        <div style={{ width: "160px", height: "1px", background: "rgba(255,255,255,0.08)", position: "relative" }}>
-          <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: progress + "%", background: "linear-gradient(to right, #8B6914, #C8A040)", transition: "width 0.3s ease" }} />
+        <div style={{ width: "120px", height: "1px", background: "rgba(255,255,255,0.1)", position: "relative" }}>
+          <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: progress + "%", background: "#FFF", transition: "width 0.3s ease" }} />
         </div>
-        <div style={{ color: "rgba(255,255,255,0.2)", fontSize: "10px", letterSpacing: "0.25em", marginTop: 16, fontFamily: "monospace" }}>
+        <div style={{ color: "rgba(255,255,255,0.4)", fontSize: "9px", letterSpacing: "0.15em", marginTop: 12, fontFamily: "monospace" }}>
           {Math.round(progress)}%
         </div>
       </div>
@@ -100,6 +99,69 @@ function FocusOverlay() {
   )
 }
 
+// ── Procedural Marble Tile Floor ─────────────────────────────────────────────
+function TiledFloor() {
+  const meshRef = useRef()
+
+  const material = useMemo(() => new THREE.ShaderMaterial({
+    uniforms: {
+      uTileSize: { value: 2.0 },
+      uGrout: { value: 0.04 },
+      uColorA: { value: new THREE.Color("#d8d0c0") },
+      uColorB: { value: new THREE.Color("#c8bfb0") },
+      uGroutColor: { value: new THREE.Color("#3e3a36") },
+    },
+    vertexShader: `
+      varying vec2 vWorldXZ;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldXZ = wp.xz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTileSize;
+      uniform float uGrout;
+      uniform vec3  uColorA;
+      uniform vec3  uColorB;
+      uniform vec3  uGroutColor;
+      varying vec2  vWorldXZ;
+
+      float rand(vec2 co) {
+        return fract(sin(dot(co, vec2(127.1, 311.7))) * 43758.5453);
+      }
+
+      void main() {
+        vec2  cell  = floor(vWorldXZ / uTileSize);
+        vec2  local = fract(vWorldXZ / uTileSize);
+        float g     = uGrout / uTileSize;
+        bool  grout = local.x < g || local.x > 1.0 - g
+                   || local.y < g || local.y > 1.0 - g;
+
+        float checker = mod(cell.x + cell.y, 2.0);
+        float noise   = rand(cell) * 0.05;
+        vec3  tile    = mix(uColorA, uColorB, checker);
+
+        // subtle centre-brighten (marble polish)
+        float vein = 1.0 - smoothstep(0.0, 0.5, length(local - 0.5)) * 0.10;
+        tile *= vein + noise;
+
+        // faint specular strip
+        float gloss = pow(max(0.0, 1.0 - abs(local.y - 0.5) * 2.0), 10.0) * 0.14;
+        tile += gloss;
+
+        gl_FragColor = vec4(grout ? uGroutColor : tile, 1.0);
+      }
+    `,
+  }), [])
+
+  return (
+    <mesh ref={meshRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, CZ]} receiveShadow material={material}>
+      <planeGeometry args={[16, CL, 64, 64]} />
+    </mesh>
+  )
+}
+
 function GalleryScene() {
   const playerRef = useRef()
 
@@ -132,11 +194,8 @@ function GalleryScene() {
       ))}
       {/* WallFrame internal lights handle the highlights */}
 
-      {/* FLOOR */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, CZ]} receiveShadow>
-        <planeGeometry args={[16, CL]} />
-        <meshStandardMaterial color="#C8BEA8" roughness={0.35} />
-      </mesh>
+      {/* TILED FLOOR — procedural marble shader */}
+      <TiledFloor />
 
       {/* CEILING */}
       <mesh position={[0, 9, CZ]}>
@@ -176,15 +235,12 @@ function GalleryScene() {
         </mesh>
       ))}
 
-      {/* FRAMES */}
       <Suspense fallback={<Loader />}>
+        {/* FRAMES */}
         {FRAMES.map(f => (
           <WallFrame key={f.id} id={f.id} position={f.position} rotation={f.rotation} playerRef={playerRef} />
         ))}
-      </Suspense>
-
-      {/* PLAYER */}
-      <Suspense fallback={null}>
+        {/* PLAYER */}
         <Player ref={playerRef} position={[0, 0, -2]} />
       </Suspense>
     </Canvas>

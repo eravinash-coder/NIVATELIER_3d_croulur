@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState, useMemo, useCallback } from "react"
-import { useGLTF, Float, ContactShadows, Environment, PerspectiveCamera, Center } from "@react-three/drei"
+import { useGLTF, Float, ContactShadows, PerspectiveCamera, Center } from "@react-three/drei"
 import { useFrame, useThree } from "@react-three/fiber"
 import gsap from "gsap"
 import * as THREE from "three"
@@ -245,9 +245,14 @@ export default function ChairExperience({ product, variantIndex, colorIndex, onA
     return (
         <>
             <PerspectiveCamera makeDefault position={[0, 0, 10]} fov={35} />
-            <Environment preset="city" />
-            <ambientLight intensity={0.5} />
-            <spotLight position={[10, 10, 10]} angle={0.15} penumbra={1} intensity={1} castShadow />
+            {/* Offline 3-point lighting — no HDR download, works offline */}
+            <hemisphereLight args={["#fff8f0", "#2a1a08", 0.8]} />
+            <directionalLight position={[5, 8, 5]} intensity={2.0} color="#fff5e8" castShadow
+                shadow-mapSize-width={512} shadow-mapSize-height={512}
+                shadow-camera-near={0.5} shadow-camera-far={50}
+            />
+            <directionalLight position={[-4, 3, -4]} intensity={0.5} color="#d0e8ff" />
+            <ambientLight intensity={0.3} />
 
             {/* DRAGGABLE 360° ROTATION WRAPPER */}
             <DraggableGroup arrived={arrived} variantIndex={variantIndex}>
@@ -269,11 +274,17 @@ export default function ChairExperience({ product, variantIndex, colorIndex, onA
 
             <ContactShadows
                 position={[0, -2, 0]}
-                opacity={0.4}
-                scale={20}
-                blur={2.4}
-                far={4.5}
+                opacity={0.32}
+                scale={14}
+                blur={2.0}
+                far={4}
+                frames={1}      /* render shadow once (baked), not every frame */
             />
         </>
     )
 }
+
+// Kick off all 5 model downloads immediately at module load time
+// so they're ready before the user even lands on the product page
+import products from "../products"
+products[0]?.variants.forEach(v => useGLTF.preload(v.model))

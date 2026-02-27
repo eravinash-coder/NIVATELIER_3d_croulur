@@ -24,7 +24,7 @@ const Player = forwardRef(({ position = [0, 0, 0] }, ref) => {
 
   useEffect(() => {
     if (!model) return
-    model.scale.setScalar(1.5)
+    model.scale.setScalar(5)
     model.traverse(child => {
       if (child.isMesh && child.material) {
         child.castShadow = true

@@ -1,10 +1,34 @@
-import React, { useState, useEffect, useRef, useCallback } from "react"
+import React, { useState, useEffect, useRef, useCallback, Suspense } from "react"
 import { useParams, useNavigate } from "react-router-dom"
 import { Canvas } from "@react-three/fiber"
 import products from "./products"
 import ChairExperience from "./components/ChairExperience"
 import ModelThumbnail from "./components/ModelThumbnail"
+import { Html, useProgress } from "@react-three/drei"
 import gsap from "gsap"
+
+function Loader() {
+  const { progress } = useProgress()
+  return (
+    <Html center>
+      <div style={{
+        display: "flex", flexDirection: "column",
+        alignItems: "center", justifyContent: "center",
+        fontFamily: "'Inter', sans-serif",
+      }}>
+        <div style={{ color: "#000", fontSize: "10px", letterSpacing: "0.25em", textTransform: "uppercase", marginBottom: 24, fontWeight: 600 }}>
+          Processing
+        </div>
+        <div style={{ width: "120px", height: "1px", background: "rgba(0,0,0,0.1)", position: "relative" }}>
+          <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: progress + "%", background: "#000", transition: "width 0.3s ease" }} />
+        </div>
+        <div style={{ color: "rgba(0,0,0,0.4)", fontSize: "9px", letterSpacing: "0.15em", marginTop: 12, fontFamily: "monospace" }}>
+          {Math.round(progress)}%
+        </div>
+      </div>
+    </Html>
+  )
+}
 
 export default function Products() {
   const { id } = useParams()
@@ -13,6 +37,7 @@ export default function Products() {
   const [colorIndex, setColorIndex] = useState(0)
   const [uiVisible, setUiVisible] = useState(false)
   const [modelsLoaded, setModelsLoaded] = useState(false)
+  const [thumbsMounted, setThumbsMounted] = useState(false)
   const product = products.find(p => p.id === Number(id))
   const uiRefs = useRef([])
 
@@ -90,10 +115,12 @@ export default function Products() {
 
   const handleArrival = useCallback(() => {
     setUiVisible(true)
-    gsap.fromTo(uiRefs.current,
+    gsap.fromTo(uiRefs.current.filter(Boolean),
       { opacity: 0, y: 30 },
       { opacity: 1, y: 0, duration: 1.2, stagger: 0.1, ease: "power3.out" }
     )
+    // Stagger thumbnail WebGL mounting to prevent shader compilation stutter during entry
+    setTimeout(() => setThumbsMounted(true), 1400)
   }, [])
 
   if (!product) return <div style={{ color: "#000", padding: 40 }}>Product not found</div>
@@ -133,23 +160,27 @@ export default function Products() {
       transition: "background-color 1.2s ease",
       color: "#000", fontFamily: "'Inter', sans-serif"
     }}>
-      {/* TEXTURE OVERLAY */}
+      {/* Subtle grain overlay — pure CSS, no network request */}
       <div style={{
         position: "absolute", top: 0, left: 0, width: "100%", height: "100%",
-        backgroundImage: "url('https://www.transparenttextures.com/patterns/concrete-wall.png')",
-        opacity: 0.05, pointerEvents: "none", zIndex: 1
+        backgroundImage: "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E\")",
+        opacity: 0.03, pointerEvents: "none", zIndex: 1
       }} />
 
       {/* 3D SCENE */}
       <div style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", zIndex: 2 }}>
-        <Canvas shadows dpr={[1, 2]}>
-          <ChairExperience
-            product={product}
-            variantIndex={variantIndex}
-            colorIndex={colorIndex}
-            onArrival={handleArrival}
-            onModelLoad={handleModelLoad}
-          />
+        <Canvas shadows dpr={[1, 1.5]}
+          gl={{ antialias: true, powerPreference: "high-performance", stencil: false }}
+        >
+          <Suspense fallback={<Loader />}>
+            <ChairExperience
+              product={product}
+              variantIndex={variantIndex}
+              colorIndex={colorIndex}
+              onArrival={handleArrival}
+              onModelLoad={handleModelLoad}
+            />
+          </Suspense>
         </Canvas>
       </div>
 
@@ -369,11 +400,14 @@ export default function Products() {
                     background: currentColor?.bg || "#f5f1eb",
                   }}
                 >
-                  {/* Always mounted — conditional mount/unmount causes WebGL stutter */}
-                  <ModelThumbnail
-                    modelPath={v.model}
-                    color={isActive ? currentColor?.hex : v.colors[0].hex}
-                  />
+                  {/* Wait until arrival animation is finished to compile 5× WebGL shaders */}
+                  {thumbsMounted && (
+                    <ModelThumbnail
+                      modelPath={v.model}
+                      color={isActive ? currentColor?.hex : v.colors[0].hex}
+                      isCenter={isActive}
+                    />
+                  )}
                 </div>
 
                 {/* Variant name — only visible under active */}

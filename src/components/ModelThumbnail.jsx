@@ -1,14 +1,15 @@
 import { Canvas, useFrame } from "@react-three/fiber"
-import { useGLTF, Environment, Center, Bounds } from "@react-three/drei"
+import { useGLTF, Center } from "@react-three/drei"
 import { Suspense, useRef, useMemo } from "react"
 import * as THREE from "three"
 
-function RotatingModel({ modelPath, color }) {
+// Auto-fits any model to a normalised size using bounding box — no per-frame Bounds overhead
+function RotatingModel({ modelPath, color, isCenter }) {
     const { scene } = useGLTF(modelPath)
     const ref = useRef()
 
-    const cloned = useMemo(() => {
-        if (!scene) return null
+    const { cloned, fitScale } = useMemo(() => {
+        if (!scene) return { cloned: null, fitScale: 1 }
         const clone = scene.clone()
         clone.traverse(child => {
             if (child.isMesh) {
@@ -18,49 +19,55 @@ function RotatingModel({ modelPath, color }) {
                 if (color) child.material.color.set(new THREE.Color(color))
             }
         })
-        return clone
+        // Compute bounding box once to auto-fit the model (replaces <Bounds> per-frame check)
+        const box = new THREE.Box3().setFromObject(clone)
+        const size = box.getSize(new THREE.Vector3())
+        const maxDim = Math.max(size.x, size.y, size.z)
+        const fitScale = maxDim > 0 ? 1.6 / maxDim : 1
+        return { cloned: clone, fitScale }
     }, [scene, color])
 
+    // Slow auto-rotation — only active when canvas is running
     useFrame(({ clock }) => {
-        if (ref.current) ref.current.rotation.y = clock.elapsedTime * 0.5
+        if (ref.current) ref.current.rotation.y = clock.elapsedTime * (isCenter ? 0.5 : 0.3)
     })
 
     if (!cloned) return null
     return (
-        <group ref={ref}>
-            <Center>
-                <primitive object={cloned} />
-            </Center>
+        <group ref={ref} scale={fitScale}>
+            <Center><primitive object={cloned} /></Center>
         </group>
     )
 }
 
-export default function ModelThumbnail({ modelPath, color }) {
+export default function ModelThumbnail({ modelPath, color, isCenter }) {
     return (
         <Canvas
-            camera={{ fov: 42 }}
+            // Active slot: full quality + animation. Side slots: lower DPR, demand-only render
+            frameloop={isCenter ? "always" : "demand"}
+            camera={{ position: [0, 0.4, 3], fov: 42 }}
             gl={{
                 antialias: true,
-                alpha: true,   // transparent — no black background
+                alpha: true,      // transparent background
                 powerPreference: "high-performance",
+                depth: true,
+                stencil: false,
             }}
-            dpr={[1, 1.5]}
+            dpr={isCenter ? [1, 1.5] : [0.75, 1]}   // side thumbnails at lower DPR
             style={{
                 width: "100%",
                 height: "100%",
                 display: "block",
-                pointerEvents: "none",    // parent handles clicks
+                pointerEvents: "none",
             }}
         >
-            <ambientLight intensity={1.6} />
-            <directionalLight position={[3, 5, 3]} intensity={1.8} />
-            <directionalLight position={[-3, 2, -2]} intensity={0.5} color="#ffe8cc" />
-            <Environment preset="city" />
+            {/* Offline 3-point lighting rig — zero network requests */}
+            <hemisphereLight args={["#fff8f0", "#1a1008", 1.0]} />
+            <directionalLight position={[3, 5, 3]} intensity={1.8} color="#fff5e8" />
+            <directionalLight position={[-3, 2, -2]} intensity={0.5} color="#d0e8ff" />
 
             <Suspense fallback={null}>
-                <Bounds fit clip observe margin={1.25}>
-                    <RotatingModel modelPath={modelPath} color={color} />
-                </Bounds>
+                <RotatingModel modelPath={modelPath} color={color} isCenter={isCenter} />
             </Suspense>
         </Canvas>
     )
